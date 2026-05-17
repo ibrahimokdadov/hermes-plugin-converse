@@ -51,6 +51,7 @@ _GO_PROMPT = (
 
 _lock = threading.Lock()
 _enabled_sessions: set[str] = set()
+_pending_go_notes: dict[str, str] = {}
 _ctx_ref: Optional[Any] = None
 
 
@@ -83,26 +84,31 @@ def _handle_go(raw_args: str, **kwargs) -> str:
     session_id = kwargs.get("session_id") or "_default"
     extra = (raw_args or "").strip()
 
+    extra_block = f"Extra instructions from user: {extra}" if extra else ""
+    prompt = _GO_PROMPT.format(extra_notes=extra_block).rstrip()
+
     with _lock:
         was_on = session_id in _enabled_sessions
         _enabled_sessions.discard(session_id)
 
-    if _ctx_ref is None:
-        return "converse: cannot inject (no plugin context). type your execute message manually."
+    # CLI path: auto-inject execution turn immediately.
+    if _ctx_ref is not None:
+        try:
+            ok = _ctx_ref.inject_message(prompt, role="user")
+            if ok:
+                state = "off, executing" if was_on else "wasn't on, executing anyway"
+                return f"converse: {state}."
+        except Exception as exc:
+            logger.warning("converse: inject_message failed: %s", exc)
 
-    extra_block = f"Extra instructions from user: {extra}" if extra else ""
-    prompt = _GO_PROMPT.format(extra_notes=extra_block).rstrip()
+    # Gateway fallback: arm a one-shot execution context for the next user message.
+    with _lock:
+        _pending_go_notes[session_id] = extra_block
 
-    try:
-        ok = _ctx_ref.inject_message(prompt, role="user")
-        if not ok:
-            return "converse: inject_message failed (gateway mode?). type your execute message manually."
-    except Exception as exc:
-        logger.warning("converse: inject_message failed: %s", exc)
-        return f"converse: inject failed: {exc}"
-
-    state = "off, executing" if was_on else "wasn't on, executing anyway"
-    return f"converse: {state}."
+    return (
+        "converse: OFF. gateway fallback armed — send any normal message now "
+        "(for example: 'go ahead') and execution will start using the plan above."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -111,10 +117,18 @@ def _handle_go(raw_args: str, **kwargs) -> str:
 
 def _on_pre_llm_call(*, session_id: str = "", user_message: Any = None, **_: Any):
     sid = session_id or "_default"
+
     with _lock:
-        if sid not in _enabled_sessions:
-            return None
-    return {"context": _CONVERSE_ADDENDUM}
+        if sid in _enabled_sessions:
+            return {"context": _CONVERSE_ADDENDUM}
+
+        extra_block = _pending_go_notes.pop(sid, None)
+
+    if extra_block is not None:
+        prompt = _GO_PROMPT.format(extra_notes=extra_block).rstrip()
+        return {"context": prompt}
+
+    return None
 
 
 def _on_pre_tool_call(*, tool_name: str = "", session_id: str = "", **_: Any):

@@ -49,7 +49,7 @@ two layers, both via hermes plugin hooks:
 
 ## limits
 
-- **CLI only.** `inject_message` is unavailable in gateway sessions (telegram / discord / etc.), so `/go` won't auto-trigger execution there. you'd type the execute message manually.
+- **CLI + gateway.** In CLI, `/go` auto-triggers execution via `inject_message`. In gateway sessions (telegram / discord / etc.), where `inject_message` is unavailable, `/go` now arms a one-shot fallback: your next normal message triggers execution with the converged plan context.
 - **per-session toggle.** the on/off state is held in the plugin's process memory, keyed by session id. it does not persist across hermes restarts.
 - **no plan artifact written to disk.** if you also want a markdown plan file, hermes' built-in `/plan` skill writes one to `.hermes/plans/`. they compose: scope with `/converse`, ask the model to write the plan with the built-in skill, then `/go`.
 
