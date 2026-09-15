@@ -6,3 +6,6 @@ kind: standalone
 hooks:
   - pre_llm_call
   - pre_tool_call
+provides_hooks:
+  - pre_llm_call
+  - pre_tool_call
